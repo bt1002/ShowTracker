@@ -39,6 +39,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -54,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.showtracker.app.data.AppState
+import com.showtracker.app.data.Ratings
 import com.showtracker.app.data.Store
 import com.showtracker.app.data.StreamingService
 import com.showtracker.app.data.StreamingServices
@@ -61,28 +63,67 @@ import com.showtracker.app.data.Tmdb
 import com.showtracker.app.data.TmdbService
 import com.showtracker.app.data.TvSearchResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 enum class BrowseSort(val label: String) { POPULAR("Popular"), NEW("New"), TOP("Top rated") }
 
-/** Maps our streaming services to TMDB provider ids for one country (fetched once per launch). */
-private object ProviderCache {
-    private var region: String? = null
-    private var ids: Map<String, String> = emptyMap()
+/** Where Browse pulls shows from for one service. */
+data class BrowseSource(val networks: String?, val providers: String?) {
+    val originalsOnly: Boolean get() = networks != null
+}
 
-    suspend fun get(api: TmdbService, region: String): Map<String, String> {
-        if (this.region == region && ids.isNotEmpty()) return ids
-        val providers = api.providerList(region).results
-        // A service can have several TMDB entries (e.g. with/without ads); join them with "|" (= OR).
-        ids = providers
+/**
+ * Works out, per service, the TMDB "network" ids (shows that service made — its exclusives)
+ * and provider ids (anything streaming there, used only if no network id is confirmed).
+ * Candidate network ids are checked against TMDB by name, so a wrong id is simply ignored.
+ */
+private object BrowseSources {
+    private val candidates = mapOf(
+        "netflix" to listOf(213),
+        "apple" to listOf(2552),
+        "prime" to listOf(1024),
+        "disney" to listOf(2739),
+        "hulu" to listOf(453),
+        "max" to listOf(3186, 49),
+        "peacock" to listOf(3353),
+        "paramount" to listOf(4330),
+        "youtube" to listOf(1436),
+        "crunchyroll" to listOf(1112),
+        "starz" to listOf(318),
+    )
+    private var region: String? = null
+    private var sources: Map<String, BrowseSource> = emptyMap()
+
+    suspend fun get(api: TmdbService, region: String): Map<String, BrowseSource> = coroutineScope {
+        if (this@BrowseSources.region == region && sources.isNotEmpty()) return@coroutineScope sources
+        val networkCheck = candidates.map { (serviceId, ids) ->
+            async {
+                val service = StreamingServices.builtIn.first { it.id == serviceId }
+                val names = service.matchNames.map { it.lowercase() } + service.name.lowercase()
+                serviceId to ids.filter { id ->
+                    runCatching { api.network(id).name?.lowercase() in names }.getOrDefault(false)
+                }
+            }
+        }
+        val providers = runCatching { api.providerList(region).results }.getOrDefault(emptyList())
             .mapNotNull { p -> StreamingServices.matchProvider(p.providerName, StreamingServices.builtIn)?.let { it.id to p.providerId } }
             .filter { it.first != "other" }
             .groupBy({ it.first }, { it.second })
             .mapValues { (_, v) -> v.distinct().joinToString("|") }
-        this.region = region
-        return ids
+        val networks = networkCheck.awaitAll().filter { it.second.isNotEmpty() }
+            .associate { (id, ids) -> id to ids.joinToString("|") }
+        sources = StreamingServices.builtIn.mapNotNull { svc ->
+            val n = networks[svc.id]
+            val p = providers[svc.id]
+            if (n == null && p == null) null else svc.id to BrowseSource(n, if (n == null) p else null)
+        }.toMap()
+        this@BrowseSources.region = region
+        sources
     }
 }
 
@@ -101,7 +142,7 @@ fun BrowseContent(
         .maxByOrNull { it.value }?.key ?: "netflix"
     var serviceId by rememberSaveable { mutableStateOf(favorite) }
     var sort by rememberSaveable { mutableStateOf(BrowseSort.POPULAR) }
-    var providerIds by remember { mutableStateOf<Map<String, String>?>(null) }
+    var sources by remember { mutableStateOf<Map<String, BrowseSource>?>(null) }
     var results by remember { mutableStateOf<List<TvSearchResult>>(emptyList()) }
     var page by remember { mutableIntStateOf(0) }
     var totalPages by remember { mutableIntStateOf(1) }
@@ -115,21 +156,21 @@ fun BrowseContent(
 
     LaunchedEffect(key, region) {
         error = null
-        providerIds = try {
-            withContext(Dispatchers.IO) { ProviderCache.get(Tmdb.create(key), region) }
+        sources = try {
+            withContext(Dispatchers.IO) { BrowseSources.get(Tmdb.create(key), region) }
         } catch (e: Exception) {
             error = "Couldn't load streaming services: ${e.message}"
             null
         }
     }
 
-    val available: List<StreamingService> = StreamingServices.builtIn.filter { providerIds?.containsKey(it.id) == true }
-    if (providerIds != null && available.isNotEmpty() && serviceId !in available.map { it.id }) {
+    val available: List<StreamingService> = StreamingServices.builtIn.filter { sources?.containsKey(it.id) == true }
+    if (sources != null && available.isNotEmpty() && serviceId !in available.map { it.id }) {
         serviceId = available.first().id
     }
 
     fun loadMore(reset: Boolean) {
-        val ids = providerIds?.get(serviceId) ?: return
+        val src = sources?.get(serviceId) ?: return
         if (loading) return
         if (!reset && page >= totalPages) return
         val next = if (reset) 1 else page + 1
@@ -140,13 +181,18 @@ fun BrowseContent(
             try {
                 val r = withContext(Dispatchers.IO) {
                     val api = Tmdb.create(key)
-                    when (sort) {
-                        BrowseSort.POPULAR -> api.discoverTv(ids, region, "popularity.desc", next)
-                        BrowseSort.NEW -> api.discoverTv(
-                            ids, region, "first_air_date.desc", next,
-                            minVotes = 5, airedBefore = LocalDate.now().toString(),
+                    val (sortBy, minVotes, before) = when (sort) {
+                        BrowseSort.POPULAR -> Triple("popularity.desc", null, null)
+                        BrowseSort.NEW -> Triple("first_air_date.desc", 5, LocalDate.now().toString())
+                        BrowseSort.TOP -> Triple("vote_average.desc", 300, null)
+                    }
+                    if (src.networks != null) {
+                        api.discoverTv(sortBy, next, networks = src.networks, minVotes = minVotes, airedBefore = before)
+                    } else {
+                        api.discoverTv(
+                            sortBy, next, providers = src.providers, region = region,
+                            monetization = "flatrate|free|ads", minVotes = minVotes, airedBefore = before,
                         )
-                        BrowseSort.TOP -> api.discoverTv(ids, region, "vote_average.desc", next, minVotes = 300)
                     }
                 }
                 if (myGen != generation) return@launch
@@ -163,8 +209,8 @@ fun BrowseContent(
     }
 
     // Reload from the top whenever the service or sort changes.
-    LaunchedEffect(serviceId, sort, providerIds) {
-        if (providerIds == null) return@LaunchedEffect
+    LaunchedEffect(serviceId, sort, sources) {
+        if (sources == null) return@LaunchedEffect
         generation++
         results = emptyList()
         page = 0
@@ -218,6 +264,15 @@ fun BrowseContent(
             }
         }
 
+        sources?.get(serviceId)?.let { src ->
+            Text(
+                if (src.originalsOnly) "${store.service(serviceId).name} originals"
+                else "Everything streaming on ${store.service(serviceId).name}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, top = 8.dp),
+            )
+        }
         error?.let {
             Column(Modifier.padding(16.dp)) {
                 Text(it, style = MaterialTheme.typography.bodySmall)
@@ -234,7 +289,10 @@ fun BrowseContent(
             modifier = Modifier.fillMaxSize(),
         ) {
             items(results, key = { it.id }) { r ->
-                PosterTile(r, tracked = r.id in trackedIds, adding = addingId == r.id) {
+                PosterTile(
+                    r, tracked = r.id in trackedIds, adding = addingId == r.id,
+                    tmdbKey = key, omdbKey = state.settings.omdbKey,
+                ) {
                     if (r.id !in trackedIds && addingId == null) onPick(r, serviceId)
                 }
             }
@@ -255,7 +313,20 @@ private fun Dot(color: Color) {
 }
 
 @Composable
-private fun PosterTile(r: TvSearchResult, tracked: Boolean, adding: Boolean, onClick: () -> Unit) {
+private fun PosterTile(
+    r: TvSearchResult,
+    tracked: Boolean,
+    adding: Boolean,
+    tmdbKey: String,
+    omdbKey: String,
+    onClick: () -> Unit,
+) {
+    // IMDb rating when an OMDb key is set (loaded as the tile scrolls into view), otherwise TMDB's own rating.
+    val scores by produceState(Ratings.cached(r.id), r.id, omdbKey) {
+        if (omdbKey.isNotBlank() && value == null) {
+            value = withContext(Dispatchers.IO) { runCatching { Ratings.lookup(r.id, tmdbKey, omdbKey) }.getOrNull() }
+        }
+    }
     Column(Modifier.clickable(onClick = onClick)) {
         Box {
             val shape = RoundedCornerShape(10.dp)
@@ -272,6 +343,25 @@ private fun PosterTile(r: TvSearchResult, tracked: Boolean, adding: Boolean, onC
                     )
                 } else {
                     Text(r.name, modifier = Modifier.padding(8.dp), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            val badges = buildList {
+                if (omdbKey.isNotBlank()) {
+                    scores?.imdb?.let { add(Triple("IMDb $it", Color(0xFFF5C518), Color.Black)) }
+                    scores?.rottenTomatoes?.let { add(Triple("🍅 $it", Color(0xFFFA320A), Color.White)) }
+                }
+                if (isEmpty() && (r.voteCount ?: 0) >= 10 && r.voteAverage != null) {
+                    add(Triple("★ %.1f".format(r.voteAverage), Color(0xCC000000), Color.White))
+                }
+            }
+            Column(Modifier.align(Alignment.BottomStart).padding(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                badges.forEach { (text, bg, fg) ->
+                    Box(
+                        Modifier.clip(RoundedCornerShape(6.dp)).background(bg)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(text, color = fg, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
             if (tracked || adding) {

@@ -48,6 +48,8 @@ data class Settings(
     val notifications: Boolean = true,
     /** Only needed while the GitHub repo is private, so the app can download updates. */
     val githubToken: String = "",
+    /** Optional free key from omdbapi.com, used to show IMDb ratings. */
+    val omdbKey: String = "",
 )
 
 data class AppState(

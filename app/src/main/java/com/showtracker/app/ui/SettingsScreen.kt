@@ -66,6 +66,7 @@ fun SettingsScreen(state: AppState, store: Store, snackbar: SnackbarHostState) {
     val s = state.settings
     var key by remember(s.tmdbKey) { mutableStateOf(s.tmdbKey) }
     var region by remember(s.region) { mutableStateOf(s.region) }
+    var omdb by remember(s.omdbKey) { mutableStateOf(s.omdbKey) }
     var pickTime by remember { mutableStateOf(false) }
     var calendars by remember { mutableStateOf<List<DeviceCalendar>?>(null) }
     var addService by remember { mutableStateOf(false) }
@@ -184,12 +185,20 @@ fun SettingsScreen(state: AppState, store: Store, snackbar: SnackbarHostState) {
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = omdb, onValueChange = { omdb = it },
+            label = { Text("OMDb key for IMDb ratings (optional)") },
+            singleLine = true, modifier = Modifier.fillMaxWidth(),
+        )
+        TextButton(onClick = { openUrl(context, "https://www.omdbapi.com/apikey.aspx") }) { Text("Get a free OMDb key") }
         Button(
             onClick = {
-                store.updateSettings { it.copy(tmdbKey = key.trim(), region = region.ifBlank { "US" }) }
+                store.updateSettings {
+                    it.copy(tmdbKey = key.trim(), region = region.ifBlank { "US" }, omdbKey = omdb.trim())
+                }
                 scope.launch { snackbar.showSnackbar("Saved") }
             },
-            enabled = key.trim() != s.tmdbKey || region != s.region,
+            enabled = key.trim() != s.tmdbKey || region != s.region || omdb.trim() != s.omdbKey,
         ) { Text("Save") }
 
         Divider()

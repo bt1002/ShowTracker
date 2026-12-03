@@ -25,20 +25,31 @@ interface TmdbService {
     @GET("tv/{id}/watch/providers")
     suspend fun watchProviders(@Path("id") id: Int): WatchProvidersResponse
 
+    @GET("tv/{id}/external_ids")
+    suspend fun externalIds(@Path("id") id: Int): ExternalIds
+
     /** Every streaming service TMDB knows about in a country. */
     @GET("watch/providers/tv")
     suspend fun providerList(@Query("watch_region") region: String): ProviderListResponse
 
-    /** Shows available on the given services (ids joined with "|"). */
+    /** A TV network/streamer's own record, used to confirm network ids. */
+    @GET("network/{id}")
+    suspend fun network(@Path("id") id: Int): NetworkInfo
+
+    /**
+     * Discover shows. Pass [networks] (originals: first aired on that network) or
+     * [providers] (anything currently streaming there); ids joined with "|" mean OR.
+     */
     @GET("discover/tv")
     suspend fun discoverTv(
-        @Query("with_watch_providers") providers: String,
-        @Query("watch_region") region: String,
         @Query("sort_by") sortBy: String,
         @Query("page") page: Int,
+        @Query("with_networks") networks: String? = null,
+        @Query("with_watch_providers") providers: String? = null,
+        @Query("watch_region") region: String? = null,
+        @Query("with_watch_monetization_types") monetization: String? = null,
         @Query("vote_count.gte") minVotes: Int? = null,
         @Query("first_air_date.lte") airedBefore: String? = null,
-        @Query("with_watch_monetization_types") monetization: String = "flatrate|free|ads",
     ): SearchResponse
 }
 
@@ -82,7 +93,11 @@ data class TvSearchResult(
     val overview: String? = null,
     @SerializedName("poster_path") val posterPath: String? = null,
     @SerializedName("first_air_date") val firstAirDate: String? = null,
+    @SerializedName("vote_average") val voteAverage: Double? = null,
+    @SerializedName("vote_count") val voteCount: Int? = null,
 )
+
+data class ExternalIds(@SerializedName("imdb_id") val imdbId: String? = null)
 
 data class TvDetails(
     val id: Int,
@@ -96,6 +111,8 @@ data class TvDetails(
 )
 
 data class Network(val name: String)
+
+data class NetworkInfo(val id: Int, val name: String? = null)
 
 data class TmdbEpisode(
     val id: Int,
