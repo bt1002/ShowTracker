@@ -2,7 +2,8 @@ package com.showtracker.app.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -66,6 +67,7 @@ enum class StatusFilter(val label: String) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ShowsScreen(state: AppState, store: Store, onAddShows: () -> Unit) {
     var editing by remember { mutableStateOf<Int?>(null) }
@@ -89,8 +91,8 @@ fun ShowsScreen(state: AppState, store: Store, onAddShows: () -> Unit) {
         if (state.shows.isEmpty()) {
             EmptyState("Add shows from Netflix, Apple TV+, Disney+, Max and more.", "Find a show", onAddShows)
         } else {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 StatusFilter.entries.forEach { f ->
@@ -103,8 +105,9 @@ fun ShowsScreen(state: AppState, store: Store, onAddShows: () -> Unit) {
                 }
             }
             if (servicesInUse.size > 1) {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                Spacer(Modifier.height(4.dp))
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilterChip(
