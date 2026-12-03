@@ -10,8 +10,8 @@ An Android app that tracks the TV shows you watch across streaming services, bui
 - **New-episode notifications:** checks every 4 hours in the background. Tapping the notification opens the show on its service.
 
 ## Install
-1. Every push builds an APK with GitHub Actions. Open the **Actions** tab, pick the latest run, and download **ShowTracker-apk**.
-2. Unzip it and open `app-debug.apk` on your phone. Allow installs from unknown sources when asked.
+1. On your phone, open https://github.com/bt1002/ShowTracker/releases/tag/latest and tap **ShowTracker.apk**. (Every push to `main` rebuilds it.)
+2. Open the downloaded file. Allow installs from unknown sources when asked.
 3. Open the app → **Settings** → paste a free TMDB key from https://www.themoviedb.org/settings/api (either the API Key or the Read Access Token works).
 
 ## Build locally
