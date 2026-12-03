@@ -1,6 +1,14 @@
 package com.showtracker.app.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -44,21 +52,88 @@ import com.showtracker.app.data.TrackedShow
 import com.showtracker.app.sync.CalendarSync
 import kotlin.concurrent.thread
 
+enum class StatusFilter(val label: String) {
+    ALL("All"), UPCOMING("Upcoming"), NOT_SCHEDULED("Not scheduled"), ENDED("Ended");
+
+    fun matches(show: TrackedShow): Boolean {
+        val ended = show.status == "Ended" || show.status == "Canceled"
+        return when (this) {
+            ALL -> true
+            UPCOMING -> show.upcoming.isNotEmpty()
+            NOT_SCHEDULED -> show.upcoming.isEmpty() && !ended
+            ENDED -> ended && show.upcoming.isEmpty()
+        }
+    }
+}
+
 @Composable
 fun ShowsScreen(state: AppState, store: Store, onAddShows: () -> Unit) {
     var editing by remember { mutableStateOf<Int?>(null) }
+    var statusFilter by rememberSaveable { mutableStateOf(StatusFilter.ALL) }
+    var serviceFilter by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // Only offer services that at least one tracked show uses.
+    val servicesInUse = state.shows.map { it.serviceId }.distinct()
+        .map { store.service(it) }.sortedBy { it.name.lowercase() }
+    if (serviceFilter != null && serviceFilter !in servicesInUse.map { it.id }) serviceFilter = null
+
+    val filtered = state.shows.filter { statusFilter.matches(it) && (serviceFilter == null || it.serviceId == serviceFilter) }
 
     Column(Modifier.fillMaxSize()) {
         Text(
-            "My shows (${state.shows.size})",
+            if (filtered.size == state.shows.size) "My shows (${state.shows.size})"
+            else "My shows (${filtered.size} of ${state.shows.size})",
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
         )
         if (state.shows.isEmpty()) {
             EmptyState("Add shows from Netflix, Apple TV+, Disney+, Max and more.", "Find a show", onAddShows)
-        } else LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(state.shows, key = { it.id }) { show ->
-                ShowRow(show, store) { editing = show.id }
+        } else {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                StatusFilter.entries.forEach { f ->
+                    val count = state.shows.count { s -> f.matches(s) && (serviceFilter == null || s.serviceId == serviceFilter) }
+                    FilterChip(
+                        selected = statusFilter == f,
+                        onClick = { statusFilter = f },
+                        label = { Text("${f.label} ($count)") },
+                    )
+                }
+            }
+            if (servicesInUse.size > 1) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = serviceFilter == null,
+                        onClick = { serviceFilter = null },
+                        label = { Text("All services") },
+                    )
+                    servicesInUse.forEach { svc ->
+                        FilterChip(
+                            selected = serviceFilter == svc.id,
+                            onClick = { serviceFilter = if (serviceFilter == svc.id) null else svc.id },
+                            label = { Text(svc.name) },
+                            leadingIcon = {
+                                Box(Modifier.size(10.dp).clip(CircleShape).background(Color(svc.color)))
+                            },
+                        )
+                    }
+                }
+            }
+            if (filtered.isEmpty()) {
+                Text(
+                    "No shows match these filters.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(24.dp),
+                )
+            } else LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(filtered, key = { it.id }) { show ->
+                    ShowRow(show, store) { editing = show.id }
+                }
             }
         }
     }
