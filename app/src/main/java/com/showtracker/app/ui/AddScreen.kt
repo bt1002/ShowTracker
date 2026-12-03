@@ -26,9 +26,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -65,6 +68,7 @@ fun AddScreen(state: AppState, store: Store, snackbar: SnackbarHostState, onGoTo
     var picking by remember { mutableStateOf<TvSearchResult?>(null) }
     var suggested by remember { mutableStateOf<List<String>>(emptyList()) }
     var adding by remember { mutableStateOf<Int?>(null) }
+    var mode by rememberSaveable { mutableIntStateOf(0) }
 
     if (state.settings.tmdbKey.isBlank()) {
         EmptyState("Add your free TMDB API key in Settings to search for shows.", "Open Settings", onGoToSettings)
@@ -88,7 +92,10 @@ fun AddScreen(state: AppState, store: Store, snackbar: SnackbarHostState, onGoTo
     }
 
     // Look up where the show streams in your region, then let the user confirm the service.
-    fun choose(r: TvSearchResult) {
+    var preferred by remember { mutableStateOf<String?>(null) }
+
+    fun choose(r: TvSearchResult, preferredService: String? = null) {
+        preferred = preferredService
         scope.launch {
             suggested = try {
                 withContext(Dispatchers.IO) {
@@ -130,8 +137,15 @@ fun AddScreen(state: AppState, store: Store, snackbar: SnackbarHostState, onGoTo
         Text(
             "Add a show",
             style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.padding(start = 16.dp, top = 16.dp),
+            modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp),
         )
+        TabRow(selectedTabIndex = mode) {
+            Tab(selected = mode == 0, onClick = { mode = 0 }, text = { Text("Search") })
+            Tab(selected = mode == 1, onClick = { mode = 1 }, text = { Text("Browse by service") })
+        }
+        if (mode == 1) {
+            BrowseContent(state, store, adding) { r, serviceId -> choose(r, serviceId) }
+        } else Column {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = query,
@@ -176,12 +190,13 @@ fun AddScreen(state: AppState, store: Store, snackbar: SnackbarHostState, onGoTo
                 }
             }
         }
+        }
     }
 
     picking?.let { r ->
         ServicePickerDialog(
             services = store.allServices,
-            selectedId = suggested.firstOrNull(),
+            selectedId = preferred ?: suggested.firstOrNull(),
             suggested = suggested,
             onDismiss = { picking = null },
         ) { s -> add(r, s.id) }

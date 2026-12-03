@@ -24,6 +24,22 @@ interface TmdbService {
 
     @GET("tv/{id}/watch/providers")
     suspend fun watchProviders(@Path("id") id: Int): WatchProvidersResponse
+
+    /** Every streaming service TMDB knows about in a country. */
+    @GET("watch/providers/tv")
+    suspend fun providerList(@Query("watch_region") region: String): ProviderListResponse
+
+    /** Shows available on the given services (ids joined with "|"). */
+    @GET("discover/tv")
+    suspend fun discoverTv(
+        @Query("with_watch_providers") providers: String,
+        @Query("watch_region") region: String,
+        @Query("sort_by") sortBy: String,
+        @Query("page") page: Int,
+        @Query("vote_count.gte") minVotes: Int? = null,
+        @Query("first_air_date.lte") airedBefore: String? = null,
+        @Query("with_watch_monetization_types") monetization: String = "flatrate|free|ads",
+    ): SearchResponse
 }
 
 object Tmdb {
@@ -52,7 +68,13 @@ object Tmdb {
     }
 }
 
-data class SearchResponse(val results: List<TvSearchResult> = emptyList())
+data class SearchResponse(
+    val results: List<TvSearchResult> = emptyList(),
+    val page: Int = 1,
+    @SerializedName("total_pages") val totalPages: Int = 1,
+)
+
+data class ProviderListResponse(val results: List<Provider> = emptyList())
 
 data class TvSearchResult(
     val id: Int,
