@@ -12,6 +12,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.showtracker.app.R
 import com.showtracker.app.data.Episode
 import com.showtracker.app.data.Store
 import com.showtracker.app.data.TrackedShow
@@ -47,7 +48,7 @@ object Notifier {
             append(" is out on ").append(serviceName)
         }
         val n = NotificationCompat.Builder(context, CHANNEL_NEW)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setSmallIcon(R.drawable.ic_stat_tv)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
