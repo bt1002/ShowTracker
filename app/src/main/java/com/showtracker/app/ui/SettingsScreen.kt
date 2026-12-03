@@ -23,6 +23,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -43,13 +44,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.showtracker.app.BuildConfig
 import com.showtracker.app.data.AppState
 import com.showtracker.app.data.Store
 import com.showtracker.app.sync.CalendarSync
 import com.showtracker.app.sync.DeviceCalendar
 import com.showtracker.app.sync.RefreshWorker
 import com.showtracker.app.sync.ShowRefresher
+import com.showtracker.app.update.UpdateInfo
+import com.showtracker.app.update.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -64,6 +69,72 @@ fun SettingsScreen(state: AppState, store: Store, snackbar: SnackbarHostState) {
     var pickTime by remember { mutableStateOf(false) }
     var calendars by remember { mutableStateOf<List<DeviceCalendar>?>(null) }
     var addService by remember { mutableStateOf(false) }
+    var token by remember(s.githubToken) { mutableStateOf(s.githubToken) }
+    var updateStatus by remember { mutableStateOf<String?>(null) }
+    var pendingUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+    var progress by remember { mutableStateOf<Float?>(null) }
+
+    fun checkForUpdate() {
+        updateStatus = "Checking…"
+        scope.launch {
+            try {
+                val info = withContext(Dispatchers.IO) { Updater.check(store.current.settings.githubToken) }
+                pendingUpdate = info
+                updateStatus = if (info == null) "You're on the latest version." else "Version 1.${info.versionCode} is available."
+            } catch (e: Exception) {
+                updateStatus = e.message ?: "Couldn't check for updates"
+            }
+        }
+    }
+
+    fun installUpdate(info: UpdateInfo) {
+        if (!Updater.canInstall(context)) {
+            scope.launch { snackbar.showSnackbar("Allow Show Tracker to install updates, then come back and tap Update again") }
+            Updater.openInstallPermissionSettings(context)
+            return
+        }
+        progress = 0f
+        scope.launch {
+            try {
+                val apk = withContext(Dispatchers.IO) {
+                    Updater.download(context, info, store.current.settings.githubToken) { p -> progress = p }
+                }
+                updateStatus = "Installing…"
+                withContext(Dispatchers.IO) { Updater.install(context, apk) }
+            } catch (e: Exception) {
+                updateStatus = "Update failed: ${e.message}"
+            } finally {
+                progress = null
+            }
+        }
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(store.exportJson().toByteArray()) }
+                }.isSuccess
+            }
+            snackbar.showSnackbar(if (ok) "Backup saved" else "Couldn't save the backup")
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val restored = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
+                        ?.let { store.importJson(it) }
+                }.getOrNull()
+            }
+            if (restored != null) {
+                RefreshWorker.runNow(context)
+                snackbar.showSnackbar("Restored $restored show(s)")
+            } else {
+                snackbar.showSnackbar("That file isn't a Show Tracker backup")
+            }
+        }
+    }
 
     fun loadCalendars() {
         scope.launch {
@@ -188,6 +259,53 @@ fun SettingsScreen(state: AppState, store: Store, snackbar: SnackbarHostState) {
             }
         }
         OutlinedButton(onClick = { addService = true }) { Text("Add a streaming site") }
+
+        Divider()
+
+        // --- Backup ---
+        SectionHeader("Backup")
+        Text(
+            "Saves your shows, settings and TMDB key to a file (for example in Google Drive) so you can restore them after reinstalling or on a new phone.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Row {
+            OutlinedButton(onClick = { exportLauncher.launch("ShowTracker-backup.json") }) { Text("Export") }
+            Spacer(Modifier.width(8.dp))
+            OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }) {
+                Text("Import")
+            }
+        }
+
+        Divider()
+
+        // --- Updates ---
+        SectionHeader("App updates")
+        Text("Installed: version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(8.dp))
+        val p = progress
+        val info = pendingUpdate
+        when {
+            p != null -> {
+                Text("Downloading… ${(p * 100).toInt()}%")
+                LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+            }
+            info != null -> Button(onClick = { installUpdate(info) }) { Text("Update to version 1.${info.versionCode}") }
+            else -> OutlinedButton(onClick = { checkForUpdate() }) { Text("Check for updates") }
+        }
+        updateStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = token, onValueChange = { token = it },
+            label = { Text("GitHub token (only needed while the repo is private)") },
+            singleLine = true, visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (token.trim() != s.githubToken) {
+            TextButton(onClick = {
+                store.updateSettings { it.copy(githubToken = token.trim()) }
+                scope.launch { snackbar.showSnackbar("Token saved") }
+            }) { Text("Save token") }
+        }
         Spacer(Modifier.height(32.dp))
     }
 

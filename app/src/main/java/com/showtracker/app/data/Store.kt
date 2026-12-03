@@ -46,6 +46,8 @@ data class Settings(
     val calendarId: Long? = null,
     val calendarName: String? = null,
     val notifications: Boolean = true,
+    /** Only needed while the GitHub repo is private, so the app can download updates. */
+    val githubToken: String = "",
 )
 
 data class AppState(
@@ -71,23 +73,34 @@ class Store private constructor(context: Context) {
     fun service(id: String): StreamingService =
         allServices.firstOrNull { it.id == id } ?: StreamingServices.builtIn.last()
 
-    private fun load(): AppState {
-        val json = prefs.getString("state", null) ?: return AppState()
-        return try {
-            val type = object : TypeToken<AppState>() {}.type
-            val loaded: AppState? = gson.fromJson(json, type)
-            // Gson can leave non-null Kotlin fields null when JSON is missing them; normalize.
-            loaded?.let {
-                AppState(
-                    shows = it.shows.orEmpty().map { s -> s.copy(upcoming = s.upcoming.orEmpty()) },
-                    settings = it.settings ?: Settings(),
-                    customServices = it.customServices.orEmpty(),
-                    calendarEvents = it.calendarEvents.orEmpty(),
-                )
-            } ?: AppState()
-        } catch (e: Exception) {
-            AppState()
+    private fun load(): AppState =
+        prefs.getString("state", null)?.let { parse(it) } ?: AppState()
+
+    private fun parse(json: String): AppState? = try {
+        val type = object : TypeToken<AppState>() {}.type
+        val loaded: AppState? = gson.fromJson(json, type)
+        // Gson can leave non-null Kotlin fields null when JSON is missing them; normalize.
+        loaded?.let {
+            AppState(
+                shows = it.shows.orEmpty().map { s -> s.copy(upcoming = s.upcoming.orEmpty()) },
+                settings = it.settings ?: Settings(),
+                customServices = it.customServices.orEmpty(),
+                calendarEvents = it.calendarEvents.orEmpty(),
+            )
         }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Full backup: shows, settings (including API key) and custom sites. */
+    fun exportJson(): String = gson.toJson(current)
+
+    /** Replace everything with a backup. Returns the number of shows restored, or null if the file isn't a backup. */
+    fun importJson(json: String): Int? {
+        val restored = parse(json) ?: return null
+        if (restored.shows.isEmpty() && restored.settings.tmdbKey.isBlank()) return null
+        edit { restored }
+        return restored.shows.size
     }
 
     @Synchronized

@@ -12,8 +12,11 @@ android {
         applicationId = "com.showtracker.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        // CI sets GITHUB_RUN_NUMBER, so every cloud build gets a higher version than the last.
+        val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionCode = build
+        versionName = "1.$build"
+        buildConfigField("String", "GITHUB_REPO", "\"bt1002/ShowTracker\"")
     }
 
     // Fixed debug key (committed) so every cloud build can update the app in place.
@@ -40,6 +43,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

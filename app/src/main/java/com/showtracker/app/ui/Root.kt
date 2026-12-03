@@ -20,10 +20,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +47,9 @@ import coil.compose.AsyncImage
 import com.showtracker.app.data.StreamingService
 import com.showtracker.app.data.Store
 import com.showtracker.app.data.Tmdb
+import com.showtracker.app.update.Updater
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -66,6 +72,21 @@ fun ShowTrackerRoot() {
     // Send first-time users to Settings to paste their TMDB key.
     var tab by rememberSaveable { mutableIntStateOf(if (state.settings.tmdbKey.isBlank()) 3 else 0) }
     val snackbar = remember { SnackbarHostState() }
+
+    // Quietly look for a newer build once per launch.
+    LaunchedEffect(Unit) {
+        val update = withContext(Dispatchers.IO) {
+            runCatching { Updater.check(store.current.settings.githubToken) }.getOrNull()
+        }
+        if (update != null) {
+            val r = snackbar.showSnackbar(
+                "Version 1.${update.versionCode} is available",
+                actionLabel = "Update",
+                duration = SnackbarDuration.Long,
+            )
+            if (r == SnackbarResult.ActionPerformed) tab = 3
+        }
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
