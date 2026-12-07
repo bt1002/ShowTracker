@@ -16,6 +16,7 @@ data class Episode(
     val name: String?,
     val airDate: String, // yyyy-MM-dd
     val runtime: Int? = null,
+    val overview: String? = null,
 ) {
     val code: String get() = "S%02dE%02d".format(season, number)
 }

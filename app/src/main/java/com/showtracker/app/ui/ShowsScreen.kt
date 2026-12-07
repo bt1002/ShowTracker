@@ -71,6 +71,7 @@ enum class StatusFilter(val label: String) {
 @Composable
 fun ShowsScreen(state: AppState, store: Store, onAddShows: () -> Unit) {
     var editing by remember { mutableStateOf<Int?>(null) }
+    var opened by rememberSaveable { mutableStateOf<Int?>(null) }
     var statusFilter by rememberSaveable { mutableStateOf(StatusFilter.ALL) }
     var serviceFilter by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -81,7 +82,10 @@ fun ShowsScreen(state: AppState, store: Store, onAddShows: () -> Unit) {
 
     val filtered = state.shows.filter { statusFilter.matches(it) && (serviceFilter == null || it.serviceId == serviceFilter) }
 
-    Column(Modifier.fillMaxSize()) {
+    val openShow = state.shows.firstOrNull { it.id == opened }
+    if (openShow != null) {
+        ShowDetailScreen(openShow, state, store, onBack = { opened = null }, onEdit = { editing = openShow.id })
+    } else Column(Modifier.fillMaxSize()) {
         Text(
             if (filtered.size == state.shows.size) "My shows (${state.shows.size})"
             else "My shows (${filtered.size} of ${state.shows.size})",
@@ -135,7 +139,7 @@ fun ShowsScreen(state: AppState, store: Store, onAddShows: () -> Unit) {
                 )
             } else LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(filtered, key = { it.id }) { show ->
-                    ShowRow(show, store) { editing = show.id }
+                    ShowRow(show, store) { opened = show.id }
                 }
             }
         }

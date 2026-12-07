@@ -13,7 +13,7 @@ object ShowRefresher {
 
     private fun TmdbEpisode.toEpisode(showId: Int) = Episode(
         id = id, showId = showId, season = seasonNumber, number = episodeNumber,
-        name = name, airDate = airDate ?: "", runtime = runtime,
+        name = name, airDate = airDate ?: "", runtime = runtime, overview = overview?.takeIf { it.isNotBlank() },
     )
 
     /** Pull the latest info for one show. Returns the updated show (not yet saved). */
@@ -43,6 +43,25 @@ object ShowRefresher {
                 .sortedWith(compareBy({ it.airDate }, { it.season }, { it.number })),
             lastRefreshed = System.currentTimeMillis(),
         )
+    }
+
+    /**
+     * Refresh a single show (used when its page is opened). Leaves lastSeenEpisodeId alone so the
+     * background check still sends the new-episode alert.
+     */
+    suspend fun refreshOne(context: Context, showId: Int) {
+        val store = Store.get(context)
+        val settings = store.current.settings
+        if (settings.tmdbKey.isBlank()) return
+        val show = store.current.shows.firstOrNull { it.id == showId } ?: return
+        val updated = fetch(Tmdb.create(settings.tmdbKey), show)
+        store.updateShow(showId) { cur ->
+            updated.copy(
+                serviceId = cur.serviceId, watchHour = cur.watchHour, watchMinute = cur.watchMinute,
+                notify = cur.notify, lastSeenEpisodeId = cur.lastSeenEpisodeId,
+            )
+        }
+        if (store.current.settings.calendarSync) runCatching { CalendarSync.sync(context) }
     }
 
     /**
