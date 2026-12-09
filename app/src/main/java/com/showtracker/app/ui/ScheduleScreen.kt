@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +52,18 @@ fun ScheduleScreen(state: AppState, store: Store, snackbar: SnackbarHostState, o
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
+    var opened by rememberSaveable { mutableStateOf<Int?>(null) }
+    var editing by remember { mutableStateOf<Int?>(null) }
+
+    // Tapping an episode opens that show's page; back returns to the schedule.
+    val openShow = state.shows.firstOrNull { it.id == opened }
+    if (openShow != null) {
+        ShowDetailScreen(openShow, state, store, onBack = { opened = null }, onEdit = { editing = openShow.id })
+        state.shows.firstOrNull { it.id == editing }?.let {
+            EditShowDialog(it, state, store, onDismiss = { editing = null })
+        }
+        return
+    }
 
     fun refresh() {
         if (refreshing) return
@@ -94,7 +107,7 @@ fun ScheduleScreen(state: AppState, store: Store, snackbar: SnackbarHostState, o
                 item { SectionHeader("Out now — this week") }
                 items(recent, key = { "r" + it.second.id }) { (show, ep) ->
                     EpisodeCard(show, ep, store, timeLabel = friendlyDate(ep.airDate)) {
-                        openUrl(context, store.service(show.serviceId).urlFor(show.name))
+                        opened = show.id
                     }
                 }
             }
@@ -113,7 +126,7 @@ fun ScheduleScreen(state: AppState, store: Store, snackbar: SnackbarHostState, o
                     val h = show.watchHour ?: state.settings.defaultWatchHour
                     val m = show.watchMinute ?: state.settings.defaultWatchMinute
                     EpisodeCard(show, ep, store, timeLabel = "Watch at ${formatTime(h, m)}") {
-                        openUrl(context, store.service(show.serviceId).urlFor(show.name))
+                        opened = show.id
                     }
                 }
             }

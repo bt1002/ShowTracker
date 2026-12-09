@@ -175,7 +175,7 @@ private fun ShowRow(show: TrackedShow, store: Store, onClick: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EditShowDialog(show: TrackedShow, state: AppState, store: Store, onDismiss: () -> Unit) {
+fun EditShowDialog(show: TrackedShow, state: AppState, store: Store, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var pickTime by remember { mutableStateOf(false) }
     var pickService by remember { mutableStateOf(false) }
